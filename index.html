@@ -58,18 +58,30 @@
 
         <!-- Dynamic Height Control -->
         <div class="bg-white p-4 rounded-xl shadow mb-6">
-            <label for="height-slider" class="block text-sm font-medium text-gray-700 mb-2">
-                Adjust Over-Height Line Position: 
-                <span id="height-value" class="font-bold text-indigo-600">60%</span> (from top)
+            <h3 class="text-lg font-bold text-gray-800 mb-4">Detection Zone Control</h3>
+            
+            <label for="height-slider-1" class="block text-sm font-medium text-gray-700 mb-1">
+                Line 1 (Lower Boundary): 
+                <span id="height-value-1" class="font-bold text-indigo-600">60%</span> (from top)
             </label>
-            <input type="range" id="height-slider" min="10" max="90" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
-            <p class="text-xs text-gray-500 mt-2">Set the red line to the maximum legal height (e.g., shoulder height).</p>
+            <input type="range" id="height-slider-1" min="10" max="80" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg mb-4">
+            <p class="text-xs text-gray-500 mb-4">Set this line to the minimum height of interest (e.g., waist/legal height). **(Red Line)**</p>
+
+            <label for="height-slider-2" class="block text-sm font-medium text-gray-700 mb-1">
+                Line 2 (Upper Boundary): 
+                <span id="height-value-2" class="font-bold text-teal-600">30%</span> (from top)
+            </label>
+            <input type="range" id="height-slider-2" min="10" max="80" value="30" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
+            <p class="text-xs text-gray-500">Set this line to the maximum height of interest (e.g., ceiling/net height). **(Teal Line)**</p>
         </div>
 
         <!-- Controls and Stats -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
             <button id="start-button" class="col-span-1 sm:col-span-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg disabled:bg-gray-400" onclick="toggleStream()">
                 Start Camera & Analysis
+            </button>
+            <button id="clear-button" class="col-span-1 sm:col-span-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg" onclick="clearSnapshots()">
+                Clear Snapshots
             </button>
             <div class="bg-white p-3 rounded-xl shadow flex flex-col justify-center items-center">
                 <span id="snapshot-count" class="text-3xl font-bold text-indigo-600">0</span>
@@ -80,7 +92,7 @@
         <!-- Saved Snapshots Gallery -->
         <section class="mt-8">
             <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
-            <p class="text-sm text-gray-500 mb-4">Snapshots are captured automatically when movement is detected above the current red line.</p>
+            <p class="text-sm text-gray-500 mb-4">Snapshots are captured automatically when movement is detected between the red and teal lines.</p>
             <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
                 <!-- Snapshots will be inserted here -->
             </div>
@@ -98,8 +110,9 @@
         let snapshotCounter = 0;
         let animationFrameId = null;
 
-        // NEW: This is now a dynamic variable set by the slider
-        let ROI_HEIGHT_PERCENT = 60; 
+        // NEW: Dynamic variables for two boundaries (Lower and Upper)
+        let ROI_HEIGHT_PERCENT_1 = 60; // Lower boundary (Red Line)
+        let ROI_HEIGHT_PERCENT_2 = 30; // Upper boundary (Teal Line)
 
         const MOTION_THRESHOLD = 500; 
         const PIXEL_CHANGE_THRESHOLD = 60; 
@@ -111,8 +124,13 @@
         const gallery = document.getElementById('gallery');
         const snapshotCountDisplay = document.getElementById('snapshot-count');
         const securityWarning = document.getElementById('security-warning');
-        const heightSlider = document.getElementById('height-slider');
-        const heightValueDisplay = document.getElementById('height-value');
+
+        // References for the new/renamed controls
+        const heightSlider1 = document.getElementById('height-slider-1');
+        const heightValueDisplay1 = document.getElementById('height-value-1');
+        const heightSlider2 = document.getElementById('height-slider-2');
+        const heightValueDisplay2 = document.getElementById('height-value-2');
+        const clearButton = document.getElementById('clear-button');
 
 
         // Function to check if the page is loaded in a secure context (HTTPS/localhost)
@@ -128,15 +146,25 @@
             ctx = canvas.getContext('2d', { willReadFrequently: true });
             checkSecureContext(); // Check security context on load
             
-            // Initialize dynamic ROI setting
-            ROI_HEIGHT_PERCENT = parseInt(heightSlider.value);
-            heightValueDisplay.textContent = `${ROI_HEIGHT_PERCENT}%`;
+            // --- Slider 1 Initialization (Lower Boundary) ---
+            // Use the renamed slider element in the HTML
+            ROI_HEIGHT_PERCENT_1 = parseInt(heightSlider1.value);
+            heightValueDisplay1.textContent = `${ROI_HEIGHT_PERCENT_1}%`;
 
-            // Add listener to update the ROI and the display whenever the slider moves
-            heightSlider.addEventListener('input', (e) => {
-                ROI_HEIGHT_PERCENT = parseInt(e.target.value);
-                heightValueDisplay.textContent = `${ROI_HEIGHT_PERCENT}%`;
-                // The processFrame loop automatically uses the updated variable
+            // Add listener to update the ROI 1
+            heightSlider1.addEventListener('input', (e) => {
+                ROI_HEIGHT_PERCENT_1 = parseInt(e.target.value);
+                heightValueDisplay1.textContent = `${ROI_HEIGHT_PERCENT_1}%`;
+            });
+            
+            // --- Slider 2 Initialization (Upper Boundary) ---
+            ROI_HEIGHT_PERCENT_2 = parseInt(heightSlider2.value);
+            heightValueDisplay2.textContent = `${ROI_HEIGHT_PERCENT_2}%`;
+
+            // Add listener to update the ROI 2
+            heightSlider2.addEventListener('input', (e) => {
+                ROI_HEIGHT_PERCENT_2 = parseInt(e.target.value);
+                heightValueDisplay2.textContent = `${ROI_HEIGHT_PERCENT_2}%`;
             });
         };
         
@@ -145,17 +173,22 @@
             return Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2);
         }
 
-        // --- Core Motion Detection Logic (Now with dynamic ROI) ---
-        function detectMotion(currentFrameData, roiPixelHeight) {
+        // --- Core Motion Detection Logic (Now with two dynamic ROIs) ---
+        function detectMotion(currentFrameData, roiPixelHeight1, roiPixelHeight2) {
             if (!lastFrameData || !currentFrameData) return 0;
             
+            // Determine the actual lower (closer to bottom, higher Y value) 
+            // and upper (closer to top, lower Y value) boundaries.
+            const lowerY = Math.max(roiPixelHeight1, roiPixelHeight2);
+            const upperY = Math.min(roiPixelHeight1, roiPixelHeight2);
+
             const currentPixels = currentFrameData.data;
             const lastPixels = lastFrameData.data;
             const width = canvas.width;
             let motionScore = 0;
             
-            // Loop only through the rows ABOVE the ROI line (Y < roiPixelHeight)
-            for (let y = 0; y < roiPixelHeight; y += 5) { // Check every 5th row
+            // Loop only through the rows BETWEEN the two ROI lines (y >= upperY and y < lowerY)
+            for (let y = upperY; y < lowerY; y += 5) { // Check every 5th row
                 for (let x = 0; x < width; x += 5) { // Check every 5th column
                     const i = (y * width + x) * 4; // Index for R component
                     
@@ -184,25 +217,36 @@
             // 1. Draw the current video frame onto the canvas
             ctx.drawImage(video, 0, 0, width, height);
             
-            // Calculate the pixel height of the 'over-height' line dynamically
-            const roiPixelHeight = Math.floor((ROI_HEIGHT_PERCENT / 100) * height);
+            // Calculate the pixel heights dynamically
+            const roiPixelHeight1 = Math.floor((ROI_HEIGHT_PERCENT_1 / 100) * height);
+            const roiPixelHeight2 = Math.floor((ROI_HEIGHT_PERCENT_2 / 100) * height);
             
-            // 2. Draw the visual ROI line (Red line for the 'over-height' boundary)
+            // 2. Draw the visual ROI lines
+
+            // Line 1 (Lower Boundary) - Red
             ctx.beginPath();
-            ctx.moveTo(0, roiPixelHeight);
-            ctx.lineTo(width, roiPixelHeight);
+            ctx.moveTo(0, roiPixelHeight1);
+            ctx.lineTo(width, roiPixelHeight1);
             ctx.lineWidth = 3;
             ctx.strokeStyle = '#FF3333'; // Bright Red
+            ctx.stroke();
+
+            // Line 2 (Upper Boundary) - Teal (distinguishable from red)
+            ctx.beginPath();
+            ctx.moveTo(0, roiPixelHeight2);
+            ctx.lineTo(width, roiPixelHeight2);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#00CED1'; // Teal
             ctx.stroke();
 
 
             // 3. Get current pixel data
             const currentFrameData = ctx.getImageData(0, 0, width, height);
 
-            // 4. Detect motion using the dynamic ROI
+            // 4. Detect motion using the dynamic ROI band (between the two lines)
             let motionScore = 0;
             if (lastFrameData) {
-                motionScore = detectMotion(currentFrameData, roiPixelHeight);
+                motionScore = detectMotion(currentFrameData, roiPixelHeight1, roiPixelHeight2);
             }
 
             // 5. Check for ball movement and capture snapshot
@@ -229,7 +273,7 @@
             snapshotCounter++;
             snapshotCountDisplay.textContent = snapshotCounter;
 
-            // Convert canvas content to a base64 image URL (including the red line)
+            // Convert canvas content to a base64 image URL (including the red/teal lines)
             const imageUrl = canvas.toDataURL('image/jpeg', 0.8);
             
             // Create a gallery item
@@ -260,6 +304,14 @@
             gallery.prepend(item);
         }
         
+        // --- NEW: Clear Snapshots Function ---
+        function clearSnapshots() {
+            snapshotCounter = 0;
+            snapshotCountDisplay.textContent = '0';
+            gallery.innerHTML = ''; // Clear all image elements
+            console.log("Snapshots gallery cleared.");
+        }
+
         // --- Control Functions ---
         async function startCamera() {
             // Check for secure context one more time before attempting to access hardware
@@ -289,7 +341,7 @@
                     
                     isRunning = true;
                     startButton.textContent = 'Stop Analysis';
-                    statusMessage.textContent = 'Live Analysis: Detecting movement above the red line.';
+                    statusMessage.textContent = 'Live Analysis: Detecting movement between the red and teal lines.';
                     startButton.classList.remove('bg-indigo-600');
                     startButton.classList.add('bg-red-600');
                     
