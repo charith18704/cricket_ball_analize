@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Indoor Cricket Ball Analyzer</title>
+    <title>WPL</title>
     <!-- Load Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Use Inter font for a modern look -->
@@ -16,41 +16,34 @@
         /* Custom styling for the camera feed area */
         #camera-feed {
             width: 100%;
-            max-width: 600px;
-            height: 400px;
+            height: 70vh; /* Set height relative to viewport for a full-screen feel */
+            max-height: 800px; /* Cap maximum height on very large screens */
             background-color: #2c3e50;
             border-radius: 1rem;
             box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
             margin: 0 auto;
             display: block;
-            object-fit: cover; /* Ensures video fits nicely */
+            object-fit: cover; /* Ensures video fits nicely without distorting the feed */
         }
         /* Styles for the hidden video element */
         #video-stream {
             display: none;
+        }
+        /* Adjust the main container for better use of mobile screen width */
+        .max-w-4xl {
+            max-width: 100%;
         }
     </style>
 </head>
 <body class="p-4 sm:p-6 md:p-10 min-h-screen">
 
     <div class="max-w-4xl mx-auto">
-        <header class="text-center mb-8">
-            <h1 class="text-3xl font-extrabold text-gray-900">Cricket Frame Catcher</h1>
-            <p class="text-gray-600 mt-1">Leg Side View Capture for Over-Height Analysis</p>
-        </header>
-
-        <!-- Security Warning Banner (Hidden by default) -->
-        <div id="security-warning" class="hidden bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 mb-6 rounded-lg shadow-sm" role="alert">
-            <p class="font-bold">Security Warning: Camera Blocked</p>
-            <p class="text-sm">Browsers often block camera access unless the page is served over **HTTPS** (secure connection). If you see permission errors, please upload this file to a secured server (like GitHub Pages or a local HTTPS server) and try again.</p>
-        </div>
-
 
         <!-- Main Camera/Canvas Area -->
         <div class="relative bg-gray-900 rounded-xl overflow-hidden mb-6">
             <video id="video-stream" playsinline autoplay muted></video>
             <!-- Canvas where frames are processed and displayed -->
-            <canvas id="camera-feed" class="w-full h-96"></canvas>
+            <canvas id="camera-feed" class="w-full"></canvas>
             <div id="status-message" class="absolute bottom-0 left-0 right-0 p-3 text-center text-sm font-semibold text-white bg-opacity-70 bg-gray-800">
                 Tap "Start Camera" to begin detection.
             </div>
@@ -58,21 +51,9 @@
 
         <!-- Dynamic Height Control -->
         <div class="bg-white p-4 rounded-xl shadow mb-6">
-            <h3 class="text-lg font-bold text-gray-800 mb-4">Detection Zone Control</h3>
             
-            <label for="height-slider-1" class="block text-sm font-medium text-gray-700 mb-1">
-                Line 1 (Lower Boundary): 
-                <span id="height-value-1" class="font-bold text-indigo-600">60%</span> (from top)
-            </label>
             <input type="range" id="height-slider-1" min="10" max="80" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg mb-4">
-            <p class="text-xs text-gray-500 mb-4">Set this line to the minimum height of interest (e.g., waist/legal height). **(Red Line)**</p>
-
-            <label for="height-slider-2" class="block text-sm font-medium text-gray-700 mb-1">
-                Line 2 (Upper Boundary): 
-                <span id="height-value-2" class="font-bold text-teal-600">30%</span> (from top)
-            </label>
             <input type="range" id="height-slider-2" min="10" max="80" value="30" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
-            <p class="text-xs text-gray-500">Set this line to the maximum height of interest (e.g., ceiling/net height). **(Teal Line)**</p>
         </div>
 
         <!-- Controls and Stats -->
@@ -92,9 +73,7 @@
         <!-- Saved Snapshots Gallery -->
         <section class="mt-8">
             <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
-            <p class="text-sm text-gray-500 mb-4">Snapshots are captured automatically when movement is detected between the red and teal lines.</p>
             <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                <!-- Snapshots will be inserted here -->
             </div>
         </section>
     </div>
@@ -110,7 +89,7 @@
         let snapshotCounter = 0;
         let animationFrameId = null;
 
-        // NEW: Dynamic variables for two boundaries (Lower and Upper)
+        // Dynamic variables for two boundaries (Lower and Upper)
         let ROI_HEIGHT_PERCENT_1 = 60; // Lower boundary (Red Line)
         let ROI_HEIGHT_PERCENT_2 = 30; // Upper boundary (Teal Line)
 
@@ -147,7 +126,6 @@
             checkSecureContext(); // Check security context on load
             
             // --- Slider 1 Initialization (Lower Boundary) ---
-            // Use the renamed slider element in the HTML
             ROI_HEIGHT_PERCENT_1 = parseInt(heightSlider1.value);
             heightValueDisplay1.textContent = `${ROI_HEIGHT_PERCENT_1}%`;
 
@@ -304,7 +282,7 @@
             gallery.prepend(item);
         }
         
-        // --- NEW: Clear Snapshots Function ---
+        // --- Clear Snapshots Function ---
         function clearSnapshots() {
             snapshotCounter = 0;
             snapshotCountDisplay.textContent = '0';
