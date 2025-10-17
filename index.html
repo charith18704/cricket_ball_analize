@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Indoor Cricket Ball Analyzer</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font for a modern look -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f9;
+        }
+        /* Custom styling for the camera feed area */
+        #camera-feed {
+            width: 100%;
+            max-width: 600px;
+            height: 400px;
+            background-color: #2c3e50;
+            border-radius: 1rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+            margin: 0 auto;
+            display: block;
+            object-fit: cover; /* Ensures video fits nicely */
+        }
+        /* Styles for the hidden video element */
+        #video-stream {
+            display: none;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-6 md:p-10 min-h-screen">
+
+    <div class="max-w-4xl mx-auto">
+        <header class="text-center mb-8">
+            <h1 class="text-3xl font-extrabold text-gray-900">Cricket Frame Catcher</h1>
+            <p class="text-gray-600 mt-1">Leg Side View Capture for Over-Height Analysis</p>
+        </header>
+
+        <!-- Security Warning Banner (Hidden by default) -->
+        <div id="security-warning" class="hidden bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 mb-6 rounded-lg shadow-sm" role="alert">
+            <p class="font-bold">Security Warning: Camera Blocked</p>
+            <p class="text-sm">Browsers often block camera access unless the page is served over **HTTPS** (secure connection). If you see permission errors, please upload this file to a secured server (like GitHub Pages or a local HTTPS server) and try again.</p>
+        </div>
+
+
+        <!-- Main Camera/Canvas Area -->
+        <div class="relative bg-gray-900 rounded-xl overflow-hidden mb-6">
+            <video id="video-stream" playsinline autoplay muted></video>
+            <!-- Canvas where frames are processed and displayed -->
+            <canvas id="camera-feed" class="w-full h-96"></canvas>
+            <div id="status-message" class="absolute bottom-0 left-0 right-0 p-3 text-center text-sm font-semibold text-white bg-opacity-70 bg-gray-800">
+                Tap "Start Camera" to begin detection.
+            </div>
+        </div>
+
+        <!-- Dynamic Height Control -->
+        <div class="bg-white p-4 rounded-xl shadow mb-6">
+            <label for="height-slider" class="block text-sm font-medium text-gray-700 mb-2">
+                Adjust Over-Height Line Position: 
+                <span id="height-value" class="font-bold text-indigo-600">60%</span> (from top)
+            </label>
+            <input type="range" id="height-slider" min="10" max="90" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
+            <p class="text-xs text-gray-500 mt-2">Set the red line to the maximum legal height (e.g., shoulder height).</p>
+        </div>
+
+        <!-- Controls and Stats -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+            <button id="start-button" class="col-span-1 sm:col-span-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg disabled:bg-gray-400" onclick="toggleStream()">
+                Start Camera & Analysis
+            </button>
+            <div class="bg-white p-3 rounded-xl shadow flex flex-col justify-center items-center">
+                <span id="snapshot-count" class="text-3xl font-bold text-indigo-600">0</span>
+                <span class="text-sm text-gray-500">Snapshots Captured</span>
+            </div>
+        </div>
+
+        <!-- Saved Snapshots Gallery -->
+        <section class="mt-8">
+            <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
+            <p class="text-sm text-gray-500 mb-4">Snapshots are captured automatically when movement is detected above the current red line.</p>
+            <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                <!-- Snapshots will be inserted here -->
+            </div>
+        </section>
+    </div>
+
+    <script>
+        // --- Global Variables and Constants ---
+        let video;
+        let canvas;
+        let ctx;
+        let stream = null;
+        let isRunning = false;
+        let lastFrameData = null;
+        let snapshotCounter = 0;
+        let animationFrameId = null;
+
+        // NEW: This is now a dynamic variable set by the slider
+        let ROI_HEIGHT_PERCENT = 60; 
+
+        const MOTION_THRESHOLD = 500; 
+        const PIXEL_CHANGE_THRESHOLD = 60; 
+        const CAPTURE_DELAY_MS = 1000; 
+        let lastCaptureTime = 0;
+
+        const startButton = document.getElementById('start-button');
+        const statusMessage = document.getElementById('status-message');
+        const gallery = document.getElementById('gallery');
+        const snapshotCountDisplay = document.getElementById('snapshot-count');
+        const securityWarning = document.getElementById('security-warning');
+        const heightSlider = document.getElementById('height-slider');
+        const heightValueDisplay = document.getElementById('height-value');
+
+
+        // Function to check if the page is loaded in a secure context (HTTPS/localhost)
+        function checkSecureContext() {
+            if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
+                securityWarning.classList.remove('hidden');
+            }
+        }
+
+        window.onload = function() {
+            video = document.getElementById('video-stream');
+            canvas = document.getElementById('camera-feed');
+            ctx = canvas.getContext('2d', { willReadFrequently: true });
+            checkSecureContext(); // Check security context on load
+            
+            // Initialize dynamic ROI setting
+            ROI_HEIGHT_PERCENT = parseInt(heightSlider.value);
+            heightValueDisplay.textContent = `${ROI_HEIGHT_PERCENT}%`;
+
+            // Add listener to update the ROI and the display whenever the slider moves
+            heightSlider.addEventListener('input', (e) => {
+                ROI_HEIGHT_PERCENT = parseInt(e.target.value);
+                heightValueDisplay.textContent = `${ROI_HEIGHT_PERCENT}%`;
+                // The processFrame loop automatically uses the updated variable
+            });
+        };
+        
+        // Utility to calculate the difference between two color components
+        function colorDiff(r1, g1, b1, r2, g2, b2) {
+            return Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2);
+        }
+
+        // --- Core Motion Detection Logic (Now with dynamic ROI) ---
+        function detectMotion(currentFrameData, roiPixelHeight) {
+            if (!lastFrameData || !currentFrameData) return 0;
+            
+            const currentPixels = currentFrameData.data;
+            const lastPixels = lastFrameData.data;
+            const width = canvas.width;
+            let motionScore = 0;
+            
+            // Loop only through the rows ABOVE the ROI line (Y < roiPixelHeight)
+            for (let y = 0; y < roiPixelHeight; y += 5) { // Check every 5th row
+                for (let x = 0; x < width; x += 5) { // Check every 5th column
+                    const i = (y * width + x) * 4; // Index for R component
+                    
+                    if (i + 2 >= currentPixels.length) continue; 
+                    
+                    const diff = colorDiff(
+                        currentPixels[i], currentPixels[i+1], currentPixels[i+2],
+                        lastPixels[i], lastPixels[i+1], lastPixels[i+2]
+                    );
+
+                    if (diff > PIXEL_CHANGE_THRESHOLD) {
+                        motionScore++;
+                    }
+                }
+            }
+            return motionScore;
+        }
+
+        // --- Frame Processing Loop ---
+        function processFrame() {
+            if (!isRunning) return;
+
+            const width = canvas.width;
+            const height = canvas.height;
+            
+            // 1. Draw the current video frame onto the canvas
+            ctx.drawImage(video, 0, 0, width, height);
+            
+            // Calculate the pixel height of the 'over-height' line dynamically
+            const roiPixelHeight = Math.floor((ROI_HEIGHT_PERCENT / 100) * height);
+            
+            // 2. Draw the visual ROI line (Red line for the 'over-height' boundary)
+            ctx.beginPath();
+            ctx.moveTo(0, roiPixelHeight);
+            ctx.lineTo(width, roiPixelHeight);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#FF3333'; // Bright Red
+            ctx.stroke();
+
+
+            // 3. Get current pixel data
+            const currentFrameData = ctx.getImageData(0, 0, width, height);
+
+            // 4. Detect motion using the dynamic ROI
+            let motionScore = 0;
+            if (lastFrameData) {
+                motionScore = detectMotion(currentFrameData, roiPixelHeight);
+            }
+
+            // 5. Check for ball movement and capture snapshot
+            const currentTime = Date.now();
+            if (motionScore > MOTION_THRESHOLD && (currentTime - lastCaptureTime > CAPTURE_DELAY_MS)) {
+                console.log(`ROI Motion detected! Score: ${motionScore}`);
+                captureSnapshot();
+                lastCaptureTime = currentTime;
+            }
+
+            // 6. Save current frame for comparison in the next loop
+            if (lastFrameData) {
+                 lastFrameData.data.set(currentFrameData.data);
+            } else {
+                 lastFrameData = currentFrameData;
+            }
+
+            // 7. Loop
+            animationFrameId = requestAnimationFrame(processFrame);
+        }
+
+        // --- Snapshot Capture and Gallery Update ---
+        function captureSnapshot() {
+            snapshotCounter++;
+            snapshotCountDisplay.textContent = snapshotCounter;
+
+            // Convert canvas content to a base64 image URL (including the red line)
+            const imageUrl = canvas.toDataURL('image/jpeg', 0.8);
+            
+            // Create a gallery item
+            const item = document.createElement('div');
+            item.className = 'relative group cursor-pointer';
+
+            // Create the image preview
+            const img = document.createElement('img');
+            img.src = imageUrl;
+            img.alt = `Snapshot ${snapshotCounter}`;
+            img.className = 'w-full h-auto rounded-lg shadow-md object-cover transition duration-300 ease-in-out transform group-hover:scale-105';
+
+            // Create the download link overlay
+            const link = document.createElement('a');
+            link.href = imageUrl;
+            link.download = `cricket_snapshot_${Date.now()}.jpg`;
+            link.textContent = 'Download';
+            link.className = 'absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 text-white font-bold opacity-0 group-hover:opacity-100 rounded-lg transition duration-300';
+            link.onclick = (e) => {
+                // To trigger download on click
+                e.stopPropagation();
+            };
+
+            item.appendChild(img);
+            item.appendChild(link);
+            
+            // Add to the front of the gallery
+            gallery.prepend(item);
+        }
+        
+        // --- Control Functions ---
+        async function startCamera() {
+            // Check for secure context one more time before attempting to access hardware
+            if (!window.isSecureContext) {
+                 statusMessage.textContent = 'ERROR: Camera requires HTTPS (or localhost). Please check the security warning above.';
+                 return;
+            }
+
+            try {
+                // Prefer environment (back) camera on mobile
+                const constraints = {
+                    video: {
+                        facingMode: 'environment',
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    }
+                };
+                
+                stream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = stream;
+                
+                // Wait for video metadata to load to set canvas size
+                video.onloadedmetadata = () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    video.play();
+                    
+                    isRunning = true;
+                    startButton.textContent = 'Stop Analysis';
+                    statusMessage.textContent = 'Live Analysis: Detecting movement above the red line.';
+                    startButton.classList.remove('bg-indigo-600');
+                    startButton.classList.add('bg-red-600');
+                    
+                    // Start the frame processing loop
+                    animationFrameId = requestAnimationFrame(processFrame);
+                };
+
+            } catch (err) {
+                console.error("Error accessing camera:", err);
+                let errorMessage = `Camera Access Failed (${err.name}).`;
+
+                // Provide a clearer error based on likely causes
+                if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
+                    errorMessage += ' Check browser/OS permissions and ensure the page is served over HTTPS.';
+                } else if (!window.isSecureContext) {
+                     errorMessage += ' The page is not secure (not HTTPS). Camera access is blocked.';
+                } else {
+                    errorMessage += ' Ensure no other app is using the camera.';
+                }
+
+                statusMessage.textContent = errorMessage;
+                startButton.disabled = true;
+            }
+        }
+
+        function stopCamera() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+            isRunning = false;
+            lastFrameData = null; // Reset motion detector
+            
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            
+            startButton.textContent = 'Start Camera & Analysis';
+            statusMessage.textContent = 'Analysis Stopped.';
+            startButton.classList.remove('bg-red-600');
+            startButton.classList.add('bg-indigo-600');
+
+        }
+
+        function toggleStream() {
+            if (isRunning) {
+                stopCamera();
+            } else {
+                startCamera();
+            }
+        }
+    </script>
+</body>
+</html>
