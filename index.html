@@ -54,14 +54,22 @@
             <div id="status-message" class="absolute bottom-0 left-0 right-0 p-3 text-center text-sm font-semibold text-white bg-opacity-70 bg-gray-800">
             </div>
         </div>
+        
+        <!-- Zoom Control -->
+        <div class="bg-white p-4 rounded-xl shadow mb-6">
+            <label for="zoom-slider" class="block text-sm font-medium text-gray-700 mb-1">
+                <span id="zoom-value" class="font-bold text-green-600">1.0x</span>
+            </label>
+            <input type="range" id="zoom-slider" min="10" max="40" value="10" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
+        </div>
 
         <!-- Dynamic Height Control -->
         <div class="bg-white p-4 rounded-xl shadow mb-6">
+            
             <label for="height-slider-1" class="block text-sm font-medium text-gray-700 mb-1">
                 <span id="height-value-1" class="font-bold text-indigo-600"></span>
             </label>
             <input type="range" id="height-slider-1" min="10" max="80" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg mb-4">
-
             <label for="height-slider-2" class="block text-sm font-medium text-gray-700 mb-1">
                 <span id="height-value-2" class="font-bold text-teal-600"></span>
             </label>
@@ -71,10 +79,10 @@
         <!-- Controls and Stats -->
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
             <button id="start-button" class="col-span-1 sm:col-span-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg disabled:bg-gray-400" onclick="toggleStream()">
-                Start Camera & Analysis
+                Start
             </button>
             <button id="clear-button" class="col-span-1 sm:col-span-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg" onclick="clearSnapshots()">
-                Clear Snapshots
+                Reset
             </button>
             <div class="bg-white p-3 rounded-xl shadow flex flex-col justify-center items-center">
                 <span id="snapshot-count" class="text-3xl font-bold text-indigo-600">0</span>
@@ -85,7 +93,6 @@
         <!-- Saved Snapshots Gallery -->
         <section class="mt-8">
             <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
-            <p class="text-sm text-gray-500 mb-4"></p>
             <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
                 <!-- Snapshots will be inserted here -->
             </div>
@@ -106,6 +113,9 @@
         // Dynamic variables for two boundaries (Lower and Upper)
         let ROI_HEIGHT_PERCENT_1 = 60; // Lower boundary (Red Line)
         let ROI_HEIGHT_PERCENT_2 = 30; // Upper boundary (Teal Line)
+        
+        // NEW: Zoom Variable
+        let currentZoomLevel = 1.0; 
 
         const MOTION_THRESHOLD = 500; 
         const PIXEL_CHANGE_THRESHOLD = 60; 
@@ -118,12 +128,15 @@
         const snapshotCountDisplay = document.getElementById('snapshot-count');
         const securityWarning = document.getElementById('security-warning');
 
-        // References for the new/renamed controls
+        // References for controls
         const heightSlider1 = document.getElementById('height-slider-1');
         const heightValueDisplay1 = document.getElementById('height-value-1');
         const heightSlider2 = document.getElementById('height-slider-2');
         const heightValueDisplay2 = document.getElementById('height-value-2');
-        const clearButton = document.getElementById('clear-button');
+        
+        // NEW: Zoom controls
+        let zoomSlider;
+        let zoomValueDisplay;
 
 
         // Function to check if the page is loaded in a secure context (HTTPS/localhost)
@@ -138,6 +151,18 @@
             canvas = document.getElementById('camera-feed');
             ctx = canvas.getContext('2d', { willReadFrequently: true });
             checkSecureContext(); // Check security context on load
+            
+            // --- Zoom Control Initialization ---
+            zoomSlider = document.getElementById('zoom-slider');
+            zoomValueDisplay = document.getElementById('zoom-value');
+            
+            currentZoomLevel = parseFloat(zoomSlider.value) / 10;
+            zoomValueDisplay.textContent = `${currentZoomLevel.toFixed(1)}x`;
+
+            zoomSlider.addEventListener('input', (e) => {
+                currentZoomLevel = parseFloat(e.target.value) / 10;
+                zoomValueDisplay.textContent = `${currentZoomLevel.toFixed(1)}x`;
+            });
             
             // --- Slider 1 Initialization (Lower Boundary) ---
             ROI_HEIGHT_PERCENT_1 = parseInt(heightSlider1.value);
@@ -184,6 +209,10 @@
                 for (let x = 0; x < width; x += 5) { // Check every 5th column
                     const i = (y * width + x) * 4; // Index for R component
                     
+                    // NOTE: The coordinates here are relative to the final CANVAS position,
+                    // which is fine for drawing/comparing, as the source video scaling
+                    // only affects the image drawn to the canvas, not the canvas size itself.
+                    
                     if (i + 2 >= currentPixels.length) continue; 
                     
                     const diff = colorDiff(
@@ -203,22 +232,40 @@
         function processFrame() {
             if (!isRunning) return;
 
-            const width = canvas.width;
-            const height = canvas.height;
+            const canvasWidth = canvas.width;
+            const canvasHeight = canvas.height;
+            const videoWidth = video.videoWidth;
+            const videoHeight = video.videoHeight;
             
-            // 1. Draw the current video frame onto the canvas
-            ctx.drawImage(video, 0, 0, width, height);
+            // --- 1. Draw the current video frame onto the canvas (with Zoom) ---
             
-            // Calculate the pixel heights dynamically
-            const roiPixelHeight1 = Math.floor((ROI_HEIGHT_PERCENT_1 / 100) * height);
-            const roiPixelHeight2 = Math.floor((ROI_HEIGHT_PERCENT_2 / 100) * height);
+            // Calculate source (video) dimensions to crop based on current zoom level
+            const sourceWidth = videoWidth / currentZoomLevel;
+            const sourceHeight = videoHeight / currentZoomLevel;
             
-            // 2. Draw the visual ROI lines
+            // Calculate source (video) offsets to center the crop
+            const sourceX = (videoWidth - sourceWidth) / 2;
+            const sourceY = (videoHeight - sourceHeight) / 2;
+            
+            // Use the 9-argument drawImage to crop and scale the video feed
+            // Args: video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight
+            ctx.drawImage(
+                video, 
+                sourceX, sourceY, sourceWidth, sourceHeight, // Source crop area
+                0, 0, canvasWidth, canvasHeight             // Destination (full canvas)
+            );
 
+
+            // --- 2. Draw the visual ROI lines ---
+
+            // Calculate the pixel heights dynamically (relative to canvas height)
+            const roiPixelHeight1 = Math.floor((ROI_HEIGHT_PERCENT_1 / 100) * canvasHeight);
+            const roiPixelHeight2 = Math.floor((ROI_HEIGHT_PERCENT_2 / 100) * canvasHeight);
+            
             // Line 1 (Lower Boundary) - Red
             ctx.beginPath();
             ctx.moveTo(0, roiPixelHeight1);
-            ctx.lineTo(width, roiPixelHeight1);
+            ctx.lineTo(canvasWidth, roiPixelHeight1);
             ctx.lineWidth = 3;
             ctx.strokeStyle = '#FF3333'; // Bright Red
             ctx.stroke();
@@ -226,18 +273,18 @@
             // Line 2 (Upper Boundary) - Teal (distinguishable from red)
             ctx.beginPath();
             ctx.moveTo(0, roiPixelHeight2);
-            ctx.lineTo(width, roiPixelHeight2);
+            ctx.lineTo(canvasWidth, roiPixelHeight2);
             ctx.lineWidth = 3;
             ctx.strokeStyle = '#00CED1'; // Teal
             ctx.stroke();
 
 
-            // 3. Get current pixel data
-            const currentFrameData = ctx.getImageData(0, 0, width, height);
+            // --- 3. Get current pixel data and detect motion ---
+            const currentFrameData = ctx.getImageData(0, 0, canvasWidth, canvasHeight);
 
-            // 4. Detect motion using the dynamic ROI band (between the two lines)
             let motionScore = 0;
             if (lastFrameData) {
+                // Motion detection logic uses the pixels currently visible on the canvas
                 motionScore = detectMotion(currentFrameData, roiPixelHeight1, roiPixelHeight2);
             }
 
@@ -265,7 +312,7 @@
             snapshotCounter++;
             snapshotCountDisplay.textContent = snapshotCounter;
 
-            // Convert canvas content to a base64 image URL (including the red/teal lines)
+            // Convert canvas content to a base64 image URL (including the red/teal lines and zoom)
             const imageUrl = canvas.toDataURL('image/jpeg', 0.8);
             
             // Create a gallery item
@@ -327,6 +374,7 @@
                 
                 // Wait for video metadata to load to set canvas size
                 video.onloadedmetadata = () => {
+                    // Set canvas dimensions based on video feed for correct scaling/detection
                     canvas.width = video.videoWidth;
                     canvas.height = video.videoHeight;
                     video.play();
