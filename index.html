@@ -38,6 +38,13 @@
 <body class="p-4 sm:p-6 md:p-10 min-h-screen">
 
     <div class="max-w-4xl mx-auto">
+        <header class="text-center mb-4 sm:mb-8">
+        </header>
+
+        <!-- Security Warning Banner (Hidden by default) -->
+        <div id="security-warning" class="hidden bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 mb-6 rounded-lg shadow-sm" role="alert">
+        </div>
+
 
         <!-- Main Camera/Canvas Area -->
         <div class="relative bg-gray-900 rounded-xl overflow-hidden mb-6">
@@ -45,14 +52,19 @@
             <!-- Canvas where frames are processed and displayed -->
             <canvas id="camera-feed" class="w-full"></canvas>
             <div id="status-message" class="absolute bottom-0 left-0 right-0 p-3 text-center text-sm font-semibold text-white bg-opacity-70 bg-gray-800">
-                Tap "Start Camera" to begin detection.
             </div>
         </div>
 
         <!-- Dynamic Height Control -->
         <div class="bg-white p-4 rounded-xl shadow mb-6">
-            
+            <label for="height-slider-1" class="block text-sm font-medium text-gray-700 mb-1">
+                <span id="height-value-1" class="font-bold text-indigo-600"></span>
+            </label>
             <input type="range" id="height-slider-1" min="10" max="80" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg mb-4">
+
+            <label for="height-slider-2" class="block text-sm font-medium text-gray-700 mb-1">
+                <span id="height-value-2" class="font-bold text-teal-600"></span>
+            </label>
             <input type="range" id="height-slider-2" min="10" max="80" value="30" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
         </div>
 
@@ -73,7 +85,9 @@
         <!-- Saved Snapshots Gallery -->
         <section class="mt-8">
             <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
+            <p class="text-sm text-gray-500 mb-4"></p>
             <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                <!-- Snapshots will be inserted here -->
             </div>
         </section>
     </div>
