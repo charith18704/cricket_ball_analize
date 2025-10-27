@@ -33,6 +33,11 @@
         .max-w-4xl {
             max-width: 100%;
         }
+        /* Style for the video player within the recording card */
+        .video-player {
+            max-height: 300px; 
+            margin-top: 1rem;
+        }
     </style>
 </head>
 <body class="p-4 sm:p-6 md:p-10 min-h-screen">
@@ -67,36 +72,42 @@
         <div class="bg-white p-4 rounded-xl shadow mb-6">
             
             <label for="height-slider-1" class="block text-sm font-medium text-gray-700 mb-1">
-                <span id="height-value-1" class="font-bold text-indigo-600"></span>
+                <span id="height-value-1" class="font-bold text-indigo-600">60%</span> (from top)
             </label>
             <input type="range" id="height-slider-1" min="10" max="80" value="60" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg mb-4">
+
             <label for="height-slider-2" class="block text-sm font-medium text-gray-700 mb-1">
-                <span id="height-value-2" class="font-bold text-teal-600"></span>
+                <span id="height-value-2" class="font-bold text-teal-600">30%</span> (from top)
             </label>
             <input type="range" id="height-slider-2" min="10" max="80" value="30" class="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer range-lg">
         </div>
 
         <!-- Controls and Stats -->
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
+            
             <button id="start-button" class="col-span-1 sm:col-span-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg disabled:bg-gray-400" onclick="toggleStream()">
                 Start
             </button>
-            <button id="clear-button" class="col-span-1 sm:col-span-1 bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-6 rounded-xl transition shadow-lg" onclick="clearSnapshots()">
-                Reset
-            </button>
-            <div class="bg-white p-3 rounded-xl shadow flex flex-col justify-center items-center">
-                <span id="snapshot-count" class="text-3xl font-bold text-indigo-600">0</span>
-                <span class="text-sm text-gray-500">Snapshots Captured</span>
+            
+            <!-- Duration Control - NOW IN SECONDS -->
+            <div class="col-span-1 sm:col-span-2 bg-white p-3 rounded-xl shadow flex flex-col justify-center">
+                <label for="loop-duration" class="block text-sm font-medium text-gray-700 mb-1">Session Duration (Seconds):</label>
+                <input type="number" id="loop-duration" min="10" max="300" value="60" class="w-full text-2xl font-bold text-teal-600 border-b border-gray-300 focus:outline-none focus:border-teal-500 p-1 rounded-md text-center">
             </div>
         </div>
 
-        <!-- Saved Snapshots Gallery -->
-        <section class="mt-8">
-            <h2 class="text-xl font-semibold text-gray-800 mb-4">Review Snapshots</h2>
-            <div id="gallery" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                <!-- Snapshots will be inserted here -->
+        <!-- Section: Recorded Sessions -->
+        <div class="bg-white p-4 rounded-xl shadow">
+            <h3 class="text-lg font-bold text-gray-800 mb-4 flex justify-between items-center">
+                <button id="reset-recordings-button" class="text-xs text-red-600 hover:text-red-800 font-semibold disabled:text-gray-400" onclick="resetRecordings()" disabled>Clear All (0)</button>
+            </h3>
+            <!-- This message is outside the dynamic container -->
+            <p class="text-sm text-gray-500" id="no-recordings-msg">No sessions recorded yet.</p> 
+            <div id="session-recordings" class="space-y-3">
+                <!-- Recordings will be injected here -->
             </div>
-        </section>
+        </div>
+
     </div>
 
     <script>
@@ -104,42 +115,36 @@
         let video;
         let canvas;
         let ctx;
-        let stream = null;
+        let stream = null; // The persistent MediaStream from the camera
         let isRunning = false;
-        let lastFrameData = null;
-        let snapshotCounter = 0;
         let animationFrameId = null;
 
-        // Dynamic variables for two boundaries (Lower and Upper)
-        let ROI_HEIGHT_PERCENT_1 = 60; // Lower boundary (Red Line)
-        let ROI_HEIGHT_PERCENT_2 = 30; // Upper boundary (Teal Line)
-        
-        // NEW: Zoom Variable
-        let currentZoomLevel = 1.0; 
+        let analysisTimeoutId = null; 
+        let timerIntervalId = null;
+        let ANALYSIS_DURATION_MS = 5 * 60 * 1000; // Default: 5 minutes in milliseconds
 
-        const MOTION_THRESHOLD = 500; 
-        const PIXEL_CHANGE_THRESHOLD = 60; 
-        const CAPTURE_DELAY_MS = 1000; 
-        let lastCaptureTime = 0;
+        // Recording state
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let sessionRecordings = []; // Array to store finished video blobs
+        let needsAutoRestart = false; // Flag to trigger immediate loop restart
 
+        // UI element references
         const startButton = document.getElementById('start-button');
         const statusMessage = document.getElementById('status-message');
-        const gallery = document.getElementById('gallery');
-        const snapshotCountDisplay = document.getElementById('snapshot-count');
         const securityWarning = document.getElementById('security-warning');
-
-        // References for controls
-        const heightSlider1 = document.getElementById('height-slider-1');
-        const heightValueDisplay1 = document.getElementById('height-value-1');
-        const heightSlider2 = document.getElementById('height-slider-2');
-        const heightValueDisplay2 = document.getElementById('height-value-2');
+        const loopDurationInput = document.getElementById('loop-duration');
+        const recordingsContainer = document.getElementById('session-recordings');
+        const resetRecordingsButton = document.getElementById('reset-recordings-button');
+        const noRecordingsMsg = document.getElementById('no-recordings-msg');
         
-        // NEW: Zoom controls
-        let zoomSlider;
-        let zoomValueDisplay;
+        // Dynamic controls
+        let ROI_HEIGHT_PERCENT_1 = 60; 
+        let ROI_HEIGHT_PERCENT_2 = 30; 
+        let currentZoomLevel = 1.0; 
+        let startTime = 0;
 
 
-        // Function to check if the page is loaded in a secure context (HTTPS/localhost)
         function checkSecureContext() {
             if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
                 securityWarning.classList.remove('hidden');
@@ -150,85 +155,49 @@
             video = document.getElementById('video-stream');
             canvas = document.getElementById('camera-feed');
             ctx = canvas.getContext('2d', { willReadFrequently: true });
-            checkSecureContext(); // Check security context on load
+            checkSecureContext(); 
             
-            // --- Zoom Control Initialization ---
-            zoomSlider = document.getElementById('zoom-slider');
-            zoomValueDisplay = document.getElementById('zoom-value');
-            
-            currentZoomLevel = parseFloat(zoomSlider.value) / 10;
-            zoomValueDisplay.textContent = `${currentZoomLevel.toFixed(1)}x`;
-
-            zoomSlider.addEventListener('input', (e) => {
+            // Initialize controls... (using standard event listeners)
+            document.getElementById('zoom-slider').addEventListener('input', (e) => {
                 currentZoomLevel = parseFloat(e.target.value) / 10;
-                zoomValueDisplay.textContent = `${currentZoomLevel.toFixed(1)}x`;
+                document.getElementById('zoom-value').textContent = `${currentZoomLevel.toFixed(1)}x`;
             });
             
-            // --- Slider 1 Initialization (Lower Boundary) ---
-            ROI_HEIGHT_PERCENT_1 = parseInt(heightSlider1.value);
-            heightValueDisplay1.textContent = `${ROI_HEIGHT_PERCENT_1}%`;
-
-            // Add listener to update the ROI 1
-            heightSlider1.addEventListener('input', (e) => {
+            document.getElementById('height-slider-1').addEventListener('input', (e) => {
                 ROI_HEIGHT_PERCENT_1 = parseInt(e.target.value);
-                heightValueDisplay1.textContent = `${ROI_HEIGHT_PERCENT_1}%`;
+                document.getElementById('height-value-1').textContent = `${ROI_HEIGHT_PERCENT_1}%`;
             });
             
-            // --- Slider 2 Initialization (Upper Boundary) ---
-            ROI_HEIGHT_PERCENT_2 = parseInt(heightSlider2.value);
-            heightValueDisplay2.textContent = `${ROI_HEIGHT_PERCENT_2}%`;
-
-            // Add listener to update the ROI 2
-            heightSlider2.addEventListener('input', (e) => {
+            document.getElementById('height-slider-2').addEventListener('input', (e) => {
                 ROI_HEIGHT_PERCENT_2 = parseInt(e.target.value);
-                heightValueDisplay2.textContent = `${ROI_HEIGHT_PERCENT_2}%`;
+                document.getElementById('height-value-2').textContent = `${ROI_HEIGHT_PERCENT_2}%`;
             });
+            
+            resetRecordingsButton.addEventListener('click', resetRecordings);
         };
         
-        // Utility to calculate the difference between two color components
-        function colorDiff(r1, g1, b1, r2, g2, b2) {
-            return Math.abs(r1 - r2) + Math.abs(g1 - g2) + Math.abs(b1 - b2);
-        }
+        // --- Timer Update ---
+        function updateTimerDisplay() {
+            const elapsed = Date.now() - startTime;
+            const remaining = ANALYSIS_DURATION_MS - elapsed;
 
-        // --- Core Motion Detection Logic (Now with two dynamic ROIs) ---
-        function detectMotion(currentFrameData, roiPixelHeight1, roiPixelHeight2) {
-            if (!lastFrameData || !currentFrameData) return 0;
-            
-            // Determine the actual lower (closer to bottom, higher Y value) 
-            // and upper (closer to top, lower Y value) boundaries.
-            const lowerY = Math.max(roiPixelHeight1, roiPixelHeight2);
-            const upperY = Math.min(roiPixelHeight1, roiPixelHeight2);
-
-            const currentPixels = currentFrameData.data;
-            const lastPixels = lastFrameData.data;
-            const width = canvas.width;
-            let motionScore = 0;
-            
-            // Loop only through the rows BETWEEN the two ROI lines (y >= upperY and y < lowerY)
-            for (let y = upperY; y < lowerY; y += 5) { // Check every 5th row
-                for (let x = 0; x < width; x += 5) { // Check every 5th column
-                    const i = (y * width + x) * 4; // Index for R component
-                    
-                    // NOTE: The coordinates here are relative to the final CANVAS position,
-                    // which is fine for drawing/comparing, as the source video scaling
-                    // only affects the image drawn to the canvas, not the canvas size itself.
-                    
-                    if (i + 2 >= currentPixels.length) continue; 
-                    
-                    const diff = colorDiff(
-                        currentPixels[i], currentPixels[i+1], currentPixels[i+2],
-                        lastPixels[i], lastPixels[i+1], lastPixels[i+2]
-                    );
-
-                    if (diff > PIXEL_CHANGE_THRESHOLD) {
-                        motionScore++;
-                    }
-                }
+            if (remaining <= 0) {
+                clearInterval(timerIntervalId);
+                // Call stopCamera and indicate it was a timeout
+                stopCamera(true); 
+                return;
             }
-            return motionScore;
+
+            // Display remaining time in minutes and seconds
+            const minutes = Math.floor(remaining / 60000);
+            const seconds = Math.floor((remaining % 60000) / 1000);
+            const secString = seconds < 10 ? '0' + seconds : seconds;
+            
+            statusMessage.textContent = `Video Session Active (Recording) | Time Remaining: ${minutes}:${secString}`;
         }
 
-        // --- Frame Processing Loop ---
+
+        // --- Frame Processing Loop (Draws Video and Lines) ---
         function processFrame() {
             if (!isRunning) return;
 
@@ -237,193 +206,292 @@
             const videoWidth = video.videoWidth;
             const videoHeight = video.videoHeight;
             
-            // --- 1. Draw the current video frame onto the canvas (with Zoom) ---
-            
-            // Calculate source (video) dimensions to crop based on current zoom level
+            // 1. Draw the current video frame onto the canvas (with Zoom)
             const sourceWidth = videoWidth / currentZoomLevel;
             const sourceHeight = videoHeight / currentZoomLevel;
-            
-            // Calculate source (video) offsets to center the crop
             const sourceX = (videoWidth - sourceWidth) / 2;
             const sourceY = (videoHeight - sourceHeight) / 2;
             
-            // Use the 9-argument drawImage to crop and scale the video feed
-            // Args: video, sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight
             ctx.drawImage(
                 video, 
                 sourceX, sourceY, sourceWidth, sourceHeight, // Source crop area
                 0, 0, canvasWidth, canvasHeight             // Destination (full canvas)
             );
 
-
-            // --- 2. Draw the visual ROI lines ---
-
-            // Calculate the pixel heights dynamically (relative to canvas height)
+            // 2. Draw the visual ROI lines (Red and Teal)
             const roiPixelHeight1 = Math.floor((ROI_HEIGHT_PERCENT_1 / 100) * canvasHeight);
             const roiPixelHeight2 = Math.floor((ROI_HEIGHT_PERCENT_2 / 100) * canvasHeight);
             
-            // Line 1 (Lower Boundary) - Red
             ctx.beginPath();
             ctx.moveTo(0, roiPixelHeight1);
             ctx.lineTo(canvasWidth, roiPixelHeight1);
             ctx.lineWidth = 3;
-            ctx.strokeStyle = '#FF3333'; // Bright Red
+            ctx.strokeStyle = '#FF3333'; 
             ctx.stroke();
 
-            // Line 2 (Upper Boundary) - Teal (distinguishable from red)
             ctx.beginPath();
             ctx.moveTo(0, roiPixelHeight2);
             ctx.lineTo(canvasWidth, roiPixelHeight2);
             ctx.lineWidth = 3;
-            ctx.strokeStyle = '#00CED1'; // Teal
+            ctx.strokeStyle = '#00CED1'; 
             ctx.stroke();
 
-
-            // --- 3. Get current pixel data and detect motion ---
-            const currentFrameData = ctx.getImageData(0, 0, canvasWidth, canvasHeight);
-
-            let motionScore = 0;
-            if (lastFrameData) {
-                // Motion detection logic uses the pixels currently visible on the canvas
-                motionScore = detectMotion(currentFrameData, roiPixelHeight1, roiPixelHeight2);
-            }
-
-            // 5. Check for ball movement and capture snapshot
-            const currentTime = Date.now();
-            if (motionScore > MOTION_THRESHOLD && (currentTime - lastCaptureTime > CAPTURE_DELAY_MS)) {
-                console.log(`ROI Motion detected! Score: ${motionScore}`);
-                captureSnapshot();
-                lastCaptureTime = currentTime;
-            }
-
-            // 6. Save current frame for comparison in the next loop
-            if (lastFrameData) {
-                 lastFrameData.data.set(currentFrameData.data);
-            } else {
-                 lastFrameData = currentFrameData;
-            }
-
-            // 7. Loop
             animationFrameId = requestAnimationFrame(processFrame);
         }
 
-        // --- Snapshot Capture and Gallery Update ---
-        function captureSnapshot() {
-            snapshotCounter++;
-            snapshotCountDisplay.textContent = snapshotCounter;
+        // --- Recording Functions ---
 
-            // Convert canvas content to a base64 image URL (including the red/teal lines and zoom)
-            const imageUrl = canvas.toDataURL('image/jpeg', 0.8);
+        function startRecording() {
+            // CRITICAL CHANGE: We capture the stream from the canvas, which has the lines drawn on it.
+            const canvasStream = canvas.captureStream(30); // Capture at 30 FPS
             
-            // Create a gallery item
-            const item = document.createElement('div');
-            item.className = 'relative group cursor-pointer';
+            recordedChunks = [];
+            
+            try {
+                mediaRecorder = new MediaRecorder(canvasStream, { mimeType: 'video/webm; codecs=vp9' });
+            } catch (e) {
+                console.error("MediaRecorder setup failed:", e);
+                statusMessage.textContent = 'ERROR: Video recording is not supported by your browser or the selected codec.';
+                return;
+            }
 
-            // Create the image preview
-            const img = document.createElement('img');
-            img.src = imageUrl;
-            img.alt = `Snapshot ${snapshotCounter}`;
-            img.className = 'w-full h-auto rounded-lg shadow-md object-cover transition duration-300 ease-in-out transform group-hover:scale-105';
-
-            // Create the download link overlay
-            const link = document.createElement('a');
-            link.href = imageUrl;
-            link.download = `cricket_snapshot_${Date.now()}.jpg`;
-            link.textContent = 'Download';
-            link.className = 'absolute inset-0 flex items-center justify-center bg-black bg-opacity-50 text-white font-bold opacity-0 group-hover:opacity-100 rounded-lg transition duration-300';
-            link.onclick = (e) => {
-                // To trigger download on click
-                e.stopPropagation();
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data.size > 0) {
+                    recordedChunks.push(event.data);
+                }
             };
 
-            item.appendChild(img);
-            item.appendChild(link);
-            
-            // Add to the front of the gallery
-            gallery.prepend(item);
-        }
-        
-        // --- Clear Snapshots Function ---
-        function clearSnapshots() {
-            snapshotCounter = 0;
-            snapshotCountDisplay.textContent = '0';
-            gallery.innerHTML = ''; // Clear all image elements
-            console.log("Snapshots gallery cleared.");
+            mediaRecorder.onstop = () => {
+                const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                const videoURL = URL.createObjectURL(blob);
+                
+                // Save the session data (duration must be accurate to recording time)
+                const endTime = Date.now();
+                const actualDuration = endTime - startTime;
+
+                sessionRecordings.push({
+                    url: videoURL,
+                    duration: actualDuration,
+                    timestamp: new Date().toLocaleTimeString(),
+                    // Use a unique ID based on array length for safer UI handling
+                    id: sessionRecordings.length 
+                });
+                
+                // Update UI and check for auto-restart
+                renderRecordings(); 
+                
+                // Stop the canvas capture stream (not the main camera stream)
+                canvasStream.getTracks().forEach(track => track.stop());
+
+                if (needsAutoRestart) {
+                    needsAutoRestart = false; // Reset flag
+                    // Immediate Restart
+                    startCamera(); 
+                }
+            };
+
+            mediaRecorder.start();
         }
 
+        function stopRecording() {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            }
+        }
+        
+        // --- Playback Function ---
+        window.togglePlayback = function(index) {
+            const recording = sessionRecordings.find(r => r.id === index);
+            if (!recording) return;
+
+            // Find the corresponding playback area
+            const playbackArea = document.getElementById(`playback-area-${index}`);
+            const watchButton = document.getElementById(`watch-button-${index}`);
+            
+            if (playbackArea.classList.contains('hidden')) {
+                // Show video
+                playbackArea.innerHTML = `
+                    <video src="${recording.url}" controls autoplay muted class="w-full rounded-lg shadow-inner video-player" 
+                           style="max-height: 40vh;"></video>
+                `;
+                playbackArea.classList.remove('hidden');
+                watchButton.textContent = 'Hide';
+                watchButton.classList.remove('bg-blue-500');
+                watchButton.classList.add('bg-gray-500');
+            } else {
+                // Hide video
+                playbackArea.innerHTML = '';
+                playbackArea.classList.add('hidden');
+                watchButton.textContent = 'Watch';
+                watchButton.classList.remove('bg-gray-500');
+                watchButton.classList.add('bg-blue-500');
+            }
+        }
+
+        // --- Rendering Function ---
+        function renderRecordings() {
+            recordingsContainer.innerHTML = '';
+            
+            if (sessionRecordings.length === 0) {
+                noRecordingsMsg.classList.remove('hidden');
+                resetRecordingsButton.textContent = 'Clear All (0)';
+                resetRecordingsButton.disabled = true;
+                return;
+            }
+
+            noRecordingsMsg.classList.add('hidden');
+            resetRecordingsButton.textContent = `Clear All (${sessionRecordings.length})`;
+            resetRecordingsButton.disabled = false;
+            
+            // Render in reverse order (newest first)
+            sessionRecordings.slice().reverse().forEach((recording, reverseIndex) => {
+                const originalIndex = recording.id; // Use the stored unique ID
+                const sessionNumber = originalIndex + 1; // 1-based session numbering
+
+                const recordingCard = document.createElement('div');
+                recordingCard.className = 'flex flex-col p-3 bg-gray-50 rounded-lg border border-gray-200';
+                
+                // Calculate display duration
+                const totalSeconds = Math.round(recording.duration / 1000);
+                const minutes = Math.floor(totalSeconds / 60);
+                const seconds = totalSeconds % 60;
+                const durationText = `${minutes}m ${seconds < 10 ? '0' : ''}${seconds}s`;
+                
+                recordingCard.innerHTML = `
+                    <div class="flex items-center justify-between w-full">
+                        <div class="flex flex-col">
+                            <span class="font-semibold text-gray-800">Session #${sessionNumber}</span>
+                            <span class="text-xs text-gray-500">Duration: ${durationText} | Recorded: ${recording.timestamp}</span>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button id="watch-button-${originalIndex}" onclick="togglePlayback(${originalIndex})" 
+                                    class="bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium py-1.5 px-3 rounded-md transition shadow-md">
+                                Watch
+                            </button>
+                            <a href="${recording.url}" download="cricket_session_${sessionNumber}_with_lines.webm" 
+                               class="bg-teal-500 hover:bg-teal-600 text-white text-sm font-medium py-1.5 px-3 rounded-md transition shadow-md">
+                                Download
+                            </a>
+                        </div>
+                    </div>
+                    <!-- Playback Area below the buttons -->
+                    <div id="playback-area-${originalIndex}" class="w-full hidden mt-3"></div>
+                `;
+                recordingsContainer.appendChild(recordingCard);
+            });
+        }
+        
+        function resetRecordings() {
+            // Confirmation dialog removed as requested.
+            
+            // Revoke object URLs to free up memory
+            sessionRecordings.forEach(recording => URL.revokeObjectURL(recording.url));
+            sessionRecordings = [];
+            renderRecordings();
+            console.log('All session recordings cleared (without confirmation).');
+        }
+
+
+        // Helper to handle the start of the drawing loop and timers
+        function startLooping() {
+            isRunning = true;
+            startButton.textContent = 'Stop Session';
+            startButton.classList.remove('bg-indigo-600');
+            startButton.classList.add('bg-red-600');
+            
+            // --- TIMER START ---
+            startTime = Date.now();
+            analysisTimeoutId = setTimeout(() => stopCamera(true), ANALYSIS_DURATION_MS); 
+            timerIntervalId = setInterval(updateTimerDisplay, 1000); 
+            // --- END TIMER START ---
+            
+            animationFrameId = requestAnimationFrame(processFrame);
+            
+            // Start recording only after all timers are set and drawing loop is running
+            startRecording();
+        }
+        
         // --- Control Functions ---
         async function startCamera() {
-            // Check for secure context one more time before attempting to access hardware
             if (!window.isSecureContext) {
                  statusMessage.textContent = 'ERROR: Camera requires HTTPS (or localhost). Please check the security warning above.';
                  return;
             }
 
-            try {
-                // Prefer environment (back) camera on mobile
-                const constraints = {
-                    video: {
-                        facingMode: 'environment',
-                        width: { ideal: 640 },
-                        height: { ideal: 480 }
-                    }
-                };
-                
-                stream = await navigator.mediaDevices.getUserMedia(constraints);
-                video.srcObject = stream;
-                
-                // Wait for video metadata to load to set canvas size
-                video.onloadedmetadata = () => {
-                    // Set canvas dimensions based on video feed for correct scaling/detection
-                    canvas.width = video.videoWidth;
-                    canvas.height = video.videoHeight;
-                    video.play();
+            // --- Set Dynamic Duration (NOW IN SECONDS) ---
+            const durationSeconds = parseInt(loopDurationInput.value);
+            if (isNaN(durationSeconds) || durationSeconds < 10) {
+                statusMessage.textContent = 'Error: Please set a valid session duration (10 seconds minimum).';
+                return;
+            }
+            // Convert seconds to milliseconds
+            ANALYSIS_DURATION_MS = durationSeconds * 1000;
+            
+            if (!stream) { 
+                // Only request camera access ONCE (permission persistent for session)
+                try {
+                    const constraints = {
+                        video: {
+                            facingMode: 'environment',
+                            width: { ideal: 640 },
+                            height: { ideal: 480 }
+                        }
+                    };
                     
-                    isRunning = true;
-                    startButton.textContent = 'Stop Analysis';
-                    statusMessage.textContent = 'Live Analysis: Detecting movement between the red and teal lines.';
-                    startButton.classList.remove('bg-indigo-600');
-                    startButton.classList.add('bg-red-600');
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    video.srcObject = stream;
                     
-                    // Start the frame processing loop
-                    animationFrameId = requestAnimationFrame(processFrame);
-                };
+                    video.onloadedmetadata = () => {
+                        canvas.width = video.videoWidth;
+                        canvas.height = video.videoHeight;
+                        video.play();
+                        
+                        startLooping();
+                    };
 
-            } catch (err) {
-                console.error("Error accessing camera:", err);
-                let errorMessage = `Camera Access Failed (${err.name}).`;
-
-                // Provide a clearer error based on likely causes
-                if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
-                    errorMessage += ' Check browser/OS permissions and ensure the page is served over HTTPS.';
-                } else if (!window.isSecureContext) {
-                     errorMessage += ' The page is not secure (not HTTPS). Camera access is blocked.';
-                } else {
-                    errorMessage += ' Ensure no other app is using the camera.';
+                } catch (err) {
+                    console.error("Error accessing camera:", err);
+                    let errorMessage = `Camera Access Failed (${err.name}). Check browser/OS permissions.`;
+                    statusMessage.textContent = errorMessage;
+                    startButton.disabled = true;
                 }
-
-                statusMessage.textContent = errorMessage;
-                startButton.disabled = true;
+            } else {
+                // Stream is active, just restart the loop/recording immediately
+                startLooping();
             }
         }
 
-        function stopCamera() {
+        function stopCamera(timedOut = false) {
             if (animationFrameId) {
                 cancelAnimationFrame(animationFrameId);
             }
             isRunning = false;
-            lastFrameData = null; // Reset motion detector
             
-            if (stream) {
+            // Clear timers
+            if (analysisTimeoutId) clearTimeout(analysisTimeoutId);
+            if (timerIntervalId) clearInterval(timerIntervalId);
+            
+            // Set the flag for immediate auto-restart if it was a timeout
+            needsAutoRestart = timedOut;
+            
+            // Stop the media recorder to save the video. This is ASYNCHRONOUS.
+            // The restart logic is now handled inside mediaRecorder.onstop().
+            stopRecording(); 
+
+            // If manual stop, we stop the stream tracks immediately to release the camera hardware
+            if (!timedOut && stream) { 
                 stream.getTracks().forEach(track => track.stop());
                 stream = null;
+                statusMessage.textContent = 'Video Session Stopped. Camera released.';
+            } else if (!timedOut) {
+                 statusMessage.textContent = 'Video Session Stopped.';
+            } else {
+                 statusMessage.textContent = 'Session finished. Saving video and starting next session immediately...';
             }
-            
-            startButton.textContent = 'Start Camera & Analysis';
-            statusMessage.textContent = 'Analysis Stopped.';
+
+            startButton.textContent = 'Start Camera & Session';
             startButton.classList.remove('bg-red-600');
             startButton.classList.add('bg-indigo-600');
-
         }
 
         function toggleStream() {
